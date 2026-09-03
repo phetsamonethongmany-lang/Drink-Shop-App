@@ -495,6 +495,11 @@ let html5QrCode = null;
 let scannerRunning = false;
 let scannerLibLoading = null;
 
+let nativeStream = null;
+let nativeDetector = null;
+let nativeLoopId = null;
+let nativePaused = false;
+
 function loadScriptOnce(src, timeoutMs){
   return new Promise((resolve, reject)=>{
     const s = document.createElement('script');
@@ -518,12 +523,13 @@ async function ensureScannerLib(){
   if(scannerLibLoading) return scannerLibLoading;
   const CDNS = [
     'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/minified/html5-qrcode.min.js',
-    'https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js'
+    'https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js'
   ];
   scannerLibLoading = (async ()=>{
     for(const url of CDNS){
       try{
-        await loadScriptOnce(url, 8000);
+        await loadScriptOnce(url, 6000);
         if(typeof Html5Qrcode !== 'undefined') return true;
       }catch(e){ /* ลอง CDN ถัดไป */ }
     }
@@ -534,24 +540,71 @@ async function ensureScannerLib(){
   return result;
 }
 
-async function openScanner(){
-  el('scanner-modal').style.display = 'flex';
-  el('scan-result').innerHTML = '<div style="text-align:center; padding:10px 0;">ກຳລັງໂຫຼດຕົວສະແກນ...</div>';
-  const ok = await ensureScannerLib();
-  if(!ok){
-    el('scan-result').innerHTML = 'ໂຫຼດຕົວສະແກນບໍ່ສຳເລັດ ອາດເປັນເພາະອິນເຕີເນັດຊ້າ ຫຼື wifi/ເຄືອຂ່າຍບລັອກ unpkg.com ແລະ jsdelivr.net<br><button type="button" id="btn-retry-scanner" class="submit-btn" style="margin-top:10px; padding:9px;">ລອງໃໝ່</button>';
-    const retryBtn = el('btn-retry-scanner');
-    if(retryBtn) retryBtn.addEventListener('click', openScanner);
-    return;
+// ---- แบบที่ 1: ใช้ตัวสแกนในตัวเบราว์เซอร์เอง (ไม่ต้องโหลดอะไรจากอินเตอร์เน็ต) ----
+async function tryNativeScanner(){
+  if(!('BarcodeDetector' in window)) return false;
+  let formats;
+  try{
+    formats = await BarcodeDetector.getSupportedFormats();
+  }catch(e){ return false; }
+  if(!formats || formats.length === 0) return false;
+
+  const reader = el('reader');
+  reader.innerHTML = '';
+  const video = document.createElement('video');
+  video.setAttribute('playsinline', 'true');
+  video.setAttribute('autoplay', 'true');
+  video.setAttribute('muted', 'true');
+  video.style.width = '100%';
+  video.style.borderRadius = '10px';
+  video.style.display = 'block';
+  reader.appendChild(video);
+
+  try{
+    nativeStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } }
+    });
+  }catch(e){
+    return false;
   }
-  el('scan-result').innerHTML = '';
+  video.srcObject = nativeStream;
+  await video.play().catch(()=>{});
+
+  nativeDetector = new BarcodeDetector({ formats });
+  nativePaused = false;
+
+  const loop = async ()=>{
+    if(nativePaused || !nativeStream){ nativeLoopId = requestAnimationFrame(loop); return; }
+    try{
+      const results = await nativeDetector.detect(video);
+      if(results && results.length > 0){
+        onScanSuccess(results[0].rawValue);
+        return;
+      }
+    }catch(e){ /* เฟรมนี้อ่านไม่ได้ ข้ามไปเฟรมถัดไป */ }
+    nativeLoopId = requestAnimationFrame(loop);
+  };
+  nativeLoopId = requestAnimationFrame(loop);
+  return true;
+}
+
+function stopNativeScanner(){
+  if(nativeLoopId){ cancelAnimationFrame(nativeLoopId); nativeLoopId = null; }
+  if(nativeStream){
+    nativeStream.getTracks().forEach(t=>t.stop());
+    nativeStream = null;
+  }
+  nativeDetector = null;
+}
+
+// ---- แบบที่ 2: ใช้ไลบรารี html5-qrcode (ต้องโหลดจากอินเตอร์เน็ต) ----
+async function tryLibScanner(){
+  const ok = await ensureScannerLib();
+  if(!ok) return false;
   try{
     html5QrCode = new Html5Qrcode("reader");
     const cameras = await Html5Qrcode.getCameras();
-    if(!cameras || cameras.length === 0){
-      el('scan-result').textContent = 'ບໍ່ພົບກ້ອງໃນອຸປະກອນນີ້';
-      return;
-    }
+    if(!cameras || cameras.length === 0) return false;
     const backCam = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[cameras.length-1];
     await html5QrCode.start(
       backCam.id,
@@ -560,20 +613,54 @@ async function openScanner(){
       ()=>{}
     );
     scannerRunning = true;
+    return true;
   }catch(err){
-    el('scan-result').textContent = 'ບໍ່ສາມາດເປີດກ້ອງໄດ້ (ອາດຕ້ອງອະນຸຍາດການໃຊ້ກ້ອງ ຫຼືເປີດຜ່ານ HTTPS)';
+    return false;
   }
+}
+
+async function openScanner(){
+  el('scanner-modal').style.display = 'flex';
+  el('scan-result').innerHTML = '<div style="text-align:center; padding:10px 0;">ກຳລັງເປີດກ້ອງ...</div>';
+
+  const nativeOk = await tryNativeScanner();
+  if(nativeOk){
+    el('scan-result').innerHTML = '';
+    return;
+  }
+
+  el('scan-result').innerHTML = '<div style="text-align:center; padding:10px 0;">ກຳລັງໂຫຼດຕົວສະແກນສຳຮອງ...</div>';
+  const libOk = await tryLibScanner();
+  if(libOk){
+    el('scan-result').innerHTML = '';
+    return;
+  }
+
+  el('scan-result').innerHTML = 'ບໍ່ສາມາດເປີດຕົວສະແກນໄດ້ (ອາດຕ້ອງອະນຸຍາດການໃຊ້ກ້ອງ ຫຼືອິນເຕີເນັດຊ້າ)<br><button type="button" id="btn-retry-scanner" class="submit-btn" style="margin-top:10px; padding:9px;">ລອງໃໝ່</button>';
+  const retryBtn = el('btn-retry-scanner');
+  if(retryBtn) retryBtn.addEventListener('click', openScanner);
 }
 
 async function closeScanner(){
   el('scanner-modal').style.display = 'none';
   el('scan-result').innerHTML = '';
+  stopNativeScanner();
   if(html5QrCode && scannerRunning){
     try{ await html5QrCode.stop(); }catch(e){}
     try{ html5QrCode.clear(); }catch(e){}
   }
   scannerRunning = false;
   html5QrCode = null;
+}
+
+function pauseScanner(){
+  nativePaused = true;
+  if(html5QrCode && scannerRunning){ try{ html5QrCode.pause(true); }catch(e){} }
+}
+
+function resumeScanner(){
+  nativePaused = false;
+  if(html5QrCode && scannerRunning){ try{ html5QrCode.resume(); }catch(e){} }
 }
 
 function applyScannedCategory(cat){
@@ -606,13 +693,12 @@ function showLinkUI(code){
   });
   el('btn-skip-link').addEventListener('click', ()=>{
     box.innerHTML = '';
-    if(html5QrCode) html5QrCode.resume();
+    resumeScanner();
   });
 }
 
 function onScanSuccess(decodedText){
-  if(!html5QrCode) return;
-  html5QrCode.pause(true);
+  pauseScanner();
   const mappedCat = barcodes[decodedText];
   if(mappedCat && CATEGORIES.income.includes(mappedCat)){
     applyScannedCategory(mappedCat);

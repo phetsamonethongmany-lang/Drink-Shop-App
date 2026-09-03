@@ -366,7 +366,6 @@
   </div>
 </div>
 
-<script src="https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js"></script>
 <script>
 const DEFAULT_PRICES = {
   "OISHIເຫລືອງ": 15000,
@@ -494,14 +493,58 @@ el('btn-save-prices').addEventListener('click', async ()=>{
 
 let html5QrCode = null;
 let scannerRunning = false;
+let scannerLibLoading = null;
+
+function loadScriptOnce(src, timeoutMs){
+  return new Promise((resolve, reject)=>{
+    const s = document.createElement('script');
+    s.src = src;
+    let done = false;
+    const timer = setTimeout(()=>{
+      if(!done){ done = true; reject(new Error('timeout')); }
+    }, timeoutMs);
+    s.onload = ()=>{
+      if(!done){ done = true; clearTimeout(timer); resolve(); }
+    };
+    s.onerror = ()=>{
+      if(!done){ done = true; clearTimeout(timer); reject(new Error('load error')); }
+    };
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureScannerLib(){
+  if(typeof Html5Qrcode !== 'undefined') return true;
+  if(scannerLibLoading) return scannerLibLoading;
+  const CDNS = [
+    'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/minified/html5-qrcode.min.js',
+    'https://unpkg.com/html5-qrcode@2.3.8/minified/html5-qrcode.min.js'
+  ];
+  scannerLibLoading = (async ()=>{
+    for(const url of CDNS){
+      try{
+        await loadScriptOnce(url, 8000);
+        if(typeof Html5Qrcode !== 'undefined') return true;
+      }catch(e){ /* ลอง CDN ถัดไป */ }
+    }
+    return typeof Html5Qrcode !== 'undefined';
+  })();
+  const result = await scannerLibLoading;
+  scannerLibLoading = null;
+  return result;
+}
 
 async function openScanner(){
   el('scanner-modal').style.display = 'flex';
-  el('scan-result').innerHTML = '';
-  if(typeof Html5Qrcode === 'undefined'){
-    el('scan-result').textContent = 'ໂຫຼດຕົວສະແກນບໍ່ສຳເລັດ ກະລຸນາເຊື່ອມຕໍ່ອິນເຕີເນັດແລ້ວລອງໃໝ່';
+  el('scan-result').innerHTML = '<div style="text-align:center; padding:10px 0;">ກຳລັງໂຫຼດຕົວສະແກນ...</div>';
+  const ok = await ensureScannerLib();
+  if(!ok){
+    el('scan-result').innerHTML = 'ໂຫຼດຕົວສະແກນບໍ່ສຳເລັດ ອາດເປັນເພາະອິນເຕີເນັດຊ້າ ຫຼື wifi/ເຄືອຂ່າຍບລັອກ unpkg.com ແລະ jsdelivr.net<br><button type="button" id="btn-retry-scanner" class="submit-btn" style="margin-top:10px; padding:9px;">ລອງໃໝ່</button>';
+    const retryBtn = el('btn-retry-scanner');
+    if(retryBtn) retryBtn.addEventListener('click', openScanner);
     return;
   }
+  el('scan-result').innerHTML = '';
   try{
     html5QrCode = new Html5Qrcode("reader");
     const cameras = await Html5Qrcode.getCameras();

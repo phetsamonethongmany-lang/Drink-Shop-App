@@ -237,6 +237,38 @@
     font-size:13px;
     text-align:right;
   }
+  .barcode-row{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    padding:8px 0;
+    border-bottom:1px solid var(--brown-light);
+  }
+  .barcode-row:last-child{ border-bottom:none; }
+  .barcode-row .bc-code{
+    font-size:11.5px;
+    color:var(--text-sub);
+    font-family:monospace;
+    width:78px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    flex-shrink:0;
+  }
+  .barcode-row select{
+    flex:1;
+    padding:6px 8px;
+    font-size:12.5px;
+  }
+  .barcode-row .bc-del{
+    background:none;
+    border:none;
+    color:var(--red);
+    font-size:15px;
+    cursor:pointer;
+    padding:4px 6px;
+    flex-shrink:0;
+  }
   .loading{
     text-align:center;
     color:var(--text-sub);
@@ -274,14 +306,20 @@
       <label>ວັນທີ</label>
       <input type="date" id="f-date">
 
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; gap:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; gap:8px; flex-wrap:wrap;">
         <label style="margin:0;">ໝວດໝູ່</label>
-        <div style="display:flex; gap:12px;">
+        <div style="display:flex; gap:12px; flex-wrap:wrap;">
           <button type="button" id="btn-open-scanner" style="background:none; border:none; color:var(--brown-dark); font-size:12.5px; font-weight:600; cursor:pointer; padding:0;">📷 ສະແກນບາໂຄ້ດ</button>
+          <button type="button" id="btn-manage-barcodes" style="background:none; border:none; color:var(--brown-dark); font-size:12.5px; font-weight:600; cursor:pointer; padding:0;">🔗 ຈັດການບາໂຄ້ດ</button>
           <button type="button" id="btn-toggle-prices" style="background:none; border:none; color:var(--brown-dark); font-size:12.5px; font-weight:600; cursor:pointer; padding:0;">✏️ ແກ້ໄຂລາຄາ</button>
         </div>
       </div>
       <select id="f-category"></select>
+
+      <div id="barcode-manage-wrap" style="display:none; margin-top:12px; background:var(--cream); border-radius:10px; padding:10px 12px;">
+        <div id="barcode-manage-list" style="max-height:280px; overflow-y:auto;"></div>
+        <button type="button" class="submit-btn" id="btn-save-barcodes" style="margin-top:10px; padding:9px;">ບັນທຶກການແກ້ໄຂ</button>
+      </div>
 
       <div id="price-edit-wrap" style="display:none; margin-top:12px; background:var(--cream); border-radius:10px; padding:10px 12px;">
         <div id="price-edit-list" style="max-height:260px; overflow-y:auto;"></div>
@@ -489,6 +527,60 @@ el('btn-save-prices').addEventListener('click', async ()=>{
   await savePrices();
   applyPresetPrice();
   el('price-edit-wrap').style.display = 'none';
+});
+
+let barcodesToDelete = new Set();
+
+function renderBarcodeManageList(){
+  const wrap = el('barcode-manage-list');
+  barcodesToDelete = new Set();
+  const codes = Object.keys(barcodes);
+  if(codes.length === 0){
+    wrap.innerHTML = '<div class="empty">ຍັງບໍ່ເຄີຍຜູກບາໂຄ້ດກັບສິນຄ້າ</div>';
+    return;
+  }
+  wrap.innerHTML = codes.map(code=>{
+    const options = CATEGORIES.income.map(c=>
+      `<option value="${c}" ${c===barcodes[code] ? 'selected' : ''}>${c}</option>`
+    ).join('');
+    return `<div class="barcode-row" data-code="${code}">
+      <span class="bc-code" title="${code}">${code}</span>
+      <select class="bc-select" data-code="${code}">${options}</select>
+      <button type="button" class="bc-del" data-code="${code}" title="ລຶບ">🗑️</button>
+    </div>`;
+  }).join('');
+  wrap.querySelectorAll('.bc-del').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const code = btn.dataset.code;
+      barcodesToDelete.add(code);
+      const row = wrap.querySelector(`.barcode-row[data-code="${CSS.escape(code)}"]`);
+      if(row) row.remove();
+    });
+  });
+}
+
+el('btn-manage-barcodes').addEventListener('click', ()=>{
+  const wrap = el('barcode-manage-wrap');
+  const isOpen = wrap.style.display === 'block';
+  if(isOpen){
+    wrap.style.display = 'none';
+  } else {
+    renderBarcodeManageList();
+    wrap.style.display = 'block';
+  }
+});
+
+el('btn-save-barcodes').addEventListener('click', async ()=>{
+  document.querySelectorAll('.bc-select').forEach(sel=>{
+    const code = sel.dataset.code;
+    if(!barcodesToDelete.has(code)){
+      barcodes[code] = sel.value;
+    }
+  });
+  barcodesToDelete.forEach(code=>{ delete barcodes[code]; });
+  barcodesToDelete = new Set();
+  await saveBarcodes();
+  el('barcode-manage-wrap').style.display = 'none';
 });
 
 let html5QrCode = null;

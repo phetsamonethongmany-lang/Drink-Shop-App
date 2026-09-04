@@ -447,7 +447,7 @@
 // ບິນທັງໝົດຖືກສົ່ງໄປເກັບໄວ້ໃນ Google Sheet ດຽວກັນ
 // ຖ້າຍັງບໍ່ໄດ້ຕັ້ງຄ່າ ແອບຈະໃຊ້ localStorage (ເກັບໃນເຄື່ອງ) ຄືເດີມ
 // ============================================================
-const SHEET_API_URL = "https://script.google.com/macros/s/AKfycbwdMNpfa86E0RWqSGkmmIaKw0Tgb9fC3tXIx1bogJkuMidfX0pV2-VHo01m_9T4xAYklA/exec";
+const SHEET_API_URL = "ໃສ່-Web-App-URL-ຂອງທ່ານທີ່ນີ້";
 
 function isSheetConfigured(){
   return SHEET_API_URL && !SHEET_API_URL.includes('ໃສ່');
@@ -814,7 +814,10 @@ function showLinkUI(code){
   box.innerHTML = `
     <div>
       <div style="margin-bottom:8px;">ບາໂຄ້ດ <b>${code}</b> ຍັງບໍ່ໄດ້ຜູກກັບສິນຄ້າ ເລືອກສິນຄ້າເພື່ອຜູກໄວ້:</div>
-      <select id="link-category"></select>
+      <select id="link-category">
+        <option value="" selected>-- ກະລຸນາເລືອກສິນຄ້າ --</option>
+      </select>
+      <div class="err" id="err-link-category">ກະລຸນາເລືອກສິນຄ້າກ່ອນກົດຜູກບາໂຄ້ດ</div>
       <button type="button" id="btn-link-barcode" class="submit-btn" style="margin-top:8px; padding:9px;">ຜູກບາໂຄ້ດ ແລະ ໃຊ້ລາຍການນີ້</button>
       <button type="button" id="btn-skip-link" style="margin-top:8px; width:100%; background:none; border:none; color:var(--text-sub); font-size:12.5px; cursor:pointer;">ຂ້າມ / ສະແກນໃໝ່</button>
     </div>`;
@@ -826,6 +829,10 @@ function showLinkUI(code){
   });
   el('btn-link-barcode').addEventListener('click', async ()=>{
     const cat = sel.value;
+    if(!cat){
+      el('err-link-category').style.display = 'block';
+      return;
+    }
     barcodes[code] = cat;
     await persistBarcodes();
     applyScannedCategory(cat);

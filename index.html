@@ -326,6 +326,7 @@
   <div class="tabs">
     <button class="tab-btn active" data-tab="add">➕ ເພີ່ມລາຍການ</button>
     <button class="tab-btn" data-tab="summary">📊 ໜ້າສະຫຼຸບ</button>
+    <button class="tab-btn" data-tab="stock">📦 ຮັບເຂົ້າ</button>
   </div>
 
   <!-- ເພີ່ມລາຍການ -->
@@ -396,7 +397,26 @@
       <div id="recent-list"></div>
     </div>
   </div>
-
+    <div class="panel" id="panel-stock">
+    <div class="card">
+      <h3>📦 ຮັບສິນຄ້າເຂົ້າຮ້ານ</h3>
+      <button type="button" class="submit-btn" id="st-scan" style="background:var(--brown); margin-top:0;">📷 ສະແກນບາໂຄ້ດ</button>
+      <label>ວັນທີ</label>
+      <input type="date" id="st-date">
+      <label>ສິນຄ້າ</label>
+      <select id="st-product"></select>
+      <label>ຫົວໜ່ວຍ</label>
+      <select id="st-unit">
+        <option value="case">ລັງ / ແພັກ</option>
+        <option value="piece">ຊິ້ນ (ແກ້ວ / ກະປ໋ອງ / ຕຸກ)</option>
+      </select>
+      <label>ຈຳນວນ</label>
+      <input type="number" id="st-qty" min="1" step="1" value="1">
+      <div id="st-info" style="font-size:12.5px; color:var(--text-sub); margin-top:6px;"></div>
+      <button type="button" class="submit-btn" id="st-save">✅ ບັນທຶກຮັບເຂົ້າ</button>
+      <div id="st-msg" style="margin-top:8px; font-size:13px;"></div>
+    </div>
+  </div>
   <!-- ໜ້າສະຫຼຸບ -->
   <div class="panel" id="panel-summary">
     <button type="button" id="btn-refresh-sheet" class="submit-btn" style="background:var(--brown); margin-bottom:14px;">🔄 ດຶງຂໍ້ມູນລ່າສຸດ</button>
@@ -1230,6 +1250,58 @@ if(el('btn-refresh-sheet')){
   el('btn-refresh-sheet').addEventListener('click', refreshFromSheet);
 }
 </script>
+<script>
+// ຮັບສິນຄ້າເຂົ້າຮ້ານ  "ຊື່ແບບຊິ້ນ": ["ຊື່ແບບລັງ/ແພັກ", ຈຳນວນຊິ້ນຕໍ່ລັງ]
+const PACKS = {
+  "BL ປ໋ອງນ້ອຍ (ກະປ໋ອງ)": ["BL ປ໋ອງນ້ອຍ (ແກັດ)", 24],
+  "BL ປ໋ອງໃຫຍ່ (ກະປ໋ອງ)": ["BL ປ໋ອງໃຫຍ່ (ແກັດ)", 24],
+  "BL ແກ້ວ (ແກ້ວ)": ["BL ແກ້ວ (ລັງ)", 12],
+  "HK ແກ້ວ (ແກ້ວ)": ["HK ແກ້ວ (ລັງ)", 12],
+  "HK ປ໋ອງ (ກະປ໋ອງ)": ["HK ປ໋ອງ (ແກັດ)", 24],
+  "ນ້ຳໃຫຍ່ (ຕຸກ)": ["ນ້ຳໃຫຍ່ (ແພັກ)", 6],
+  "ນ້ຳກາງ (ຕຸກ)": ["ນ້ຳກາງ (ແພັກ)", 12],
+  "ນ້ຳນ້ອຍ (ຕຸກ)": ["ນ້ຳນ້ອຍ (ແພັກ)", 24],
+  "ນ້ຳຈິ໋ວ (ຕຸກ)": ["ນ້ຳຈິ໋ວ (ແພັກ)", 24]
+};
+let stockMode = false;
+(function(){
+  const sel = el('st-product');
+  Object.keys(PACKS).forEach(n=>{
+    const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o);
+  });
+  el('st-date').value = todayStr();
+  const info = ()=>{ const p = PACKS[sel.value]; el('st-info').textContent = p ? '1 ' + p[0] + ' = ' + p[1] + ' ຊິ້ນ' : ''; };
+  sel.addEventListener('change', info); info();
 
+  el('st-scan').addEventListener('click', ()=>{ stockMode = true; openScanner(); });
+  el('btn-open-scanner').addEventListener('click', ()=>{ stockMode = false; });
+
+  const origApply = applyScannedCategory;
+  applyScannedCategory = function(cat){
+    if(!stockMode){ origApply(cat); return; }
+    const piece = PACKS[cat] ? cat : Object.keys(PACKS).find(k => PACKS[k][0] === cat);
+    if(!piece){ el('st-msg').textContent = 'ສິນຄ້ານີ້ບໍ່ຢູ່ໃນລາຍການຮັບເຂົ້າ'; return; }
+    sel.value = piece; el('st-unit').value = 'case'; info();
+    el('st-msg').textContent = '';
+  };
+
+  el('st-save').addEventListener('click', async ()=>{
+    const piece = sel.value, p = PACKS[piece], msg = el('st-msg');
+    const qty = parseInt(el('st-qty').value);
+    if(!p || !qty || qty < 1){ msg.textContent = 'ກະລຸນາໃສ່ຈຳນວນໃຫ້ຖືກຕ້ອງ'; return; }
+    if(!isSheetConfigured()){ msg.textContent = 'ຍັງບໍ່ໄດ້ເຊື່ອມ Google Sheet'; return; }
+    const isCase = el('st-unit').value === 'case';
+    const item = { date: el('st-date').value || todayStr(), product: piece, cases: qty, perCase: isCase ? p[1] : 1 };
+    msg.textContent = 'ກຳລັງບັນທຶກ...';
+    try{
+      await fetch(SHEET_API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ action:'stockin', items:[item] }) });
+      msg.textContent = '✅ ບັນທຶກແລ້ວ: ' + piece + ' ' + (qty * item.perCase) + ' ຊິ້ນ';
+      el('st-qty').value = 1;
+    }catch(e){
+      msg.textContent = '❌ ບັນທຶກບໍ່ສຳເລັດ ກວດອິນເຕີເນັດ';
+    }
+  });
+})();
+</script>
 </body>
 </html>

@@ -412,6 +412,8 @@
       </select>
       <label>ຈຳນວນ</label>
       <input type="number" id="st-qty" min="1" step="1" value="1">
+      <label>ຕົ້ນທຶນຕໍ່ຫົວໜ່ວຍທີ່ເລືອກ (ກີບ)</label>
+      <input type="number" id="st-cost" min="0" step="1" placeholder="ເຊັ່ນ 313000">
       <div id="st-info" style="font-size:12.5px; color:var(--text-sub); margin-top:6px;"></div>
       <button type="button" class="submit-btn" id="st-save">✅ ບັນທຶກຮັບເຂົ້າ</button>
       <div id="st-msg" style="margin-top:8px; font-size:13px;"></div>
@@ -1098,7 +1100,7 @@ el('btn-save').addEventListener('click', async ()=>{
     id: now.toString(36) + idx + Math.random().toString(36).slice(2,4),
     billId,
     date, type: item.type, category: item.category,
-    amount: item.amount, note: item.note,
+    amount: item.amount, note: item.note, qty: item.qty,
     createdAt: now
   }));
   await persistNewTransactions(newTxList);
@@ -1291,17 +1293,165 @@ let stockMode = false;
     if(!p || !qty || qty < 1){ msg.textContent = 'ກະລຸນາໃສ່ຈຳນວນໃຫ້ຖືກຕ້ອງ'; return; }
     if(!isSheetConfigured()){ msg.textContent = 'ຍັງບໍ່ໄດ້ເຊື່ອມ Google Sheet'; return; }
     const isCase = el('st-unit').value === 'case';
-    const item = { date: el('st-date').value || todayStr(), product: piece, cases: qty, perCase: isCase ? p[1] : 1 };
+    const item = { date: el('st-date').value || todayStr(), product: piece, cases: qty, perCase: isCase ? p[1] : 1, cost: parseFloat(el('st-cost').value) || 0 };
     msg.textContent = 'ກຳລັງບັນທຶກ...';
     try{
       await fetch(SHEET_API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ action:'stockin', items:[item] }) });
       msg.textContent = '✅ ບັນທຶກແລ້ວ: ' + piece + ' ' + (qty * item.perCase) + ' ຊິ້ນ';
-      el('st-qty').value = 1;
+      el('st-qty').value = 1; el('st-cost').value = '';
     }catch(e){
       msg.textContent = '❌ ບັນທຶກບໍ່ສຳເລັດ ກວດອິນເຕີເນັດ';
     }
   });
 })();
+</script>
+<script>
+// ===== สินค้า + บาร์โค้ด อ่าน/เขียนที่แท็บ "สินค้า" ในชีต =====
+let PRODUCTS = [];
+function baseName(n){ return n.replace(/\s*\(.*\)\s*$/, ''); }
+function splitCodes(s){ return String(s||'').split(',').map(x=>x.trim()).filter(Boolean); }
+async function postSheet(obj){
+  if(!isSheetConfigured()) return;
+  try{ await fetch(SHEET_API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(obj)}); }catch(e){}
+}
+function cacheProducts(){ try{ localStorage.setItem('drinkshop_products', JSON.stringify(PRODUCTS)); }catch(e){} }
+
+function applyProducts(list){
+  PRODUCTS = list;
+  [DEFAULT_PRICES, PACKS, barcodes].forEach(o=>Object.keys(o).forEach(k=>delete o[k]));
+  list.forEach(p=>{
+    const hasPack = p.packName && p.packName !== p.name;
+    DEFAULT_PRICES[p.name] = p.price;
+    if(hasPack) DEFAULT_PRICES[p.packName] = p.packPrice || 0;
+    PACKS[p.name] = [hasPack ? p.packName : p.name, p.perPack || 1];
+    splitCodes(p.codes).forEach(c=>{ barcodes[c] = p.name; });
+    if(hasPack) splitCodes(p.packCodes).forEach(c=>{ barcodes[c] = p.packName; });
+  });
+  DEFAULT_PRICES['ອື່ນໆ (ລາຍຮັບ)'] = 0;
+  CATEGORIES.income = Object.keys(DEFAULT_PRICES);
+  prices = { ...DEFAULT_PRICES };
+  populateCategories();
+  const sel = el('st-product'), keep = sel.value;
+  sel.innerHTML = '';
+  Object.keys(PACKS).forEach(n=>{ const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+  if(PACKS[keep]) sel.value = keep;
+  sel.dispatchEvent(new Event('change'));
+}
+
+async function migrateOldBarcodes(list){
+  let old = {};
+  try{ old = JSON.parse(localStorage.getItem('drinkshop_barcodes') || '{}'); }catch(e){}
+  for(const code of Object.keys(old)){
+    const name = old[code];
+    const p = list.find(x => x.name === name || x.packName === name);
+    if(!p) continue;
+    const kind = p.name === name ? 'piece' : 'pack';
+    if(splitCodes(kind === 'pack' ? p.packCodes : p.codes).includes(code)) continue;
+    await postSheet({action:'linkbarcode', name, code, kind});
+    if(kind === 'pack') p.packCodes = (p.packCodes ? p.packCodes + ',' : '') + code; else p.codes = (p.codes ? p.codes + ',' : '') + code;
+  }
+  try{ localStorage.removeItem('drinkshop_barcodes'); }catch(e){}
+}
+
+async function loadProducts(){
+  try{ const c = localStorage.getItem('drinkshop_products'); if(c) applyProducts(JSON.parse(c)); }catch(e){}
+  if(!isSheetConfigured()) return;
+  try{
+    const d = await (await fetch(SHEET_API_URL + '?action=products')).json();
+    if(d && d.products && d.products.length){
+      await migrateOldBarcodes(d.products);
+      applyProducts(d.products);
+      cacheProducts();
+    }
+  }catch(e){ console.error('products', e); }
+}
+
+// ราคาและบาร์โค้ดจัดการที่ชีตแล้ว ซ่อนปุ่มเดิม
+['btn-toggle-prices','btn-manage-barcodes'].forEach(id => { el(id).style.display = 'none'; });
+
+// ผูกบาร์โค้ดใหม่ → ส่งไปเก็บที่ชีต
+persistBarcodes = async function(){
+  for(const code of Object.keys(barcodes)){
+    const name = barcodes[code];
+    const p = PRODUCTS.find(x => x.name === name || x.packName === name);
+    if(!p) continue;
+    const kind = p.name === name ? 'piece' : 'pack';
+    if(splitCodes(kind === 'pack' ? p.packCodes : p.codes).includes(code)) continue;
+    if(kind === 'pack') p.packCodes = (p.packCodes ? p.packCodes + ',' : '') + code; else p.codes = (p.codes ? p.codes + ',' : '') + code;
+    await postSheet({action:'linkbarcode', name, code, kind});
+  }
+  cacheProducts();
+};
+
+// สแกนบาร์โค้ดที่ยังไม่ผูก: เลือกสินค้าเดิม หรือเพิ่มสินค้าใหม่
+showLinkUI = function(code){
+  const box = el('scan-result');
+  box.innerHTML = `
+    <div>
+      <div style="margin-bottom:8px;">ບາໂຄ້ດ <b>${code}</b> ຍັງບໍ່ໄດ້ຜູກກັບສິນຄ້າ</div>
+      <select id="link-category"><option value="">-- ເລືອກສິນຄ້າທີ່ມີແລ້ວ --</option></select>
+      <div class="err" id="err-link-category">ກະລຸນາເລືອກສິນຄ້າກ່ອນ</div>
+      <button type="button" id="btn-link-barcode" class="submit-btn" style="margin-top:8px; padding:9px;">ຜູກບາໂຄ້ດກັບສິນຄ້ານີ້</button>
+      <button type="button" id="btn-new-product" class="submit-btn" style="margin-top:8px; padding:9px; background:var(--brown);">➕ ສິນຄ້າໃໝ່</button>
+      <button type="button" id="btn-skip-link" style="margin-top:8px; width:100%; background:none; border:none; color:var(--text-sub); font-size:12.5px; cursor:pointer;">ຂ້າມ / ສະແກນໃໝ່</button>
+    </div>`;
+  const sel = el('link-category');
+  CATEGORIES.income.filter(c => c !== 'ອື່ນໆ (ລາຍຮັບ)').forEach(c=>{
+    const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o);
+  });
+  el('btn-link-barcode').addEventListener('click', async ()=>{
+    const cat = sel.value;
+    if(!cat){ el('err-link-category').style.display = 'block'; return; }
+    barcodes[code] = cat;
+    await persistBarcodes();
+    applyScannedCategory(cat);
+    closeScanner();
+  });
+  el('btn-skip-link').addEventListener('click', ()=>{ box.innerHTML = ''; resumeScanner(); });
+  el('btn-new-product').addEventListener('click', ()=> showNewProductForm(code));
+};
+
+function showNewProductForm(code){
+  const box = el('scan-result');
+  box.innerHTML = `
+    <div>
+      <b>➕ ສິນຄ້າໃໝ່</b> <span style="font-size:12px;">(ບາໂຄ້ດ ${code})</span>
+      <label>ຊື່ສິນຄ້າ (ແບບຊິ້ນ)</label>
+      <input type="text" id="np-name" placeholder="ເຊັ່ນ ເປັບຊີ່ (ຂວດ)">
+      <label>ລາຄາຂາຍຕໍ່ຊິ້ນ (ກີບ)</label>
+      <input type="number" id="np-price" min="0" step="1">
+      <label>ມີກີ່ຊິ້ນຕໍ່ 1 ແພັກ/ລັງ (ຖ້າບໍ່ມີ ໃສ່ 1)</label>
+      <input type="number" id="np-per" min="1" step="1" value="1">
+      <label>ລາຄາຂາຍຕໍ່ແພັກ/ລັງ (ຖ້າຂາຍ)</label>
+      <input type="number" id="np-pprice" min="0" step="1">
+      <label>ບາໂຄ້ດນີ້ເປັນຂອງ</label>
+      <select id="np-kind"><option value="piece">ຊິ້ນດຽວ</option><option value="pack">ແພັກ/ລັງ</option></select>
+      <div class="err" id="np-err"></div>
+      <button type="button" id="np-save" class="submit-btn" style="padding:9px;">ບັນທຶກສິນຄ້າໃໝ່</button>
+      <button type="button" id="np-cancel" style="margin-top:8px; width:100%; background:none; border:none; color:var(--text-sub); font-size:12.5px; cursor:pointer;">ຍົກເລີກ</button>
+    </div>`;
+  el('np-cancel').addEventListener('click', ()=> showLinkUI(code));
+  el('np-save').addEventListener('click', async ()=>{
+    const name = el('np-name').value.trim();
+    const price = parseFloat(el('np-price').value) || 0;
+    const per = parseInt(el('np-per').value) || 1;
+    const pprice = parseFloat(el('np-pprice').value) || 0;
+    const isPackCode = el('np-kind').value === 'pack' && per > 1;
+    const err = el('np-err');
+    if(!name){ err.textContent = 'ກະລຸນາໃສ່ຊື່ສິນຄ້າ'; err.style.display = 'block'; return; }
+    if(CATEGORIES.income.includes(name)){ err.textContent = 'ມີຊື່ນີ້ແລ້ວ'; err.style.display = 'block'; return; }
+    const packName = per > 1 ? baseName(name) + ' (ແພັກ)' : '';
+    const prod = { name, price, packName, packPrice: pprice, perPack: per,
+                   codes: isPackCode ? '' : code, packCodes: isPackCode ? code : '' };
+    await postSheet({action:'addproduct', product:{ name, price, packName, packPrice: pprice || '', perPack: per, code: prod.codes, packCode: prod.packCodes }});
+    applyProducts([...PRODUCTS, prod]);
+    cacheProducts();
+    applyScannedCategory(isPackCode ? packName : name);
+    closeScanner();
+  });
+}
+
+loadProducts();
 </script>
 </body>
 </html>

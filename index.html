@@ -401,6 +401,7 @@
     <div class="card">
       <h3>📦 ຮັບສິນຄ້າເຂົ້າຮ້ານ</h3>
       <button type="button" class="submit-btn" id="st-scan" style="background:var(--brown); margin-top:0;">📷 ສະແກນບາໂຄ້ດ</button>
+      <button type="button" class="submit-btn" id="st-new" style="background:var(--brown-dark); margin-top:8px;">➕ ສິນຄ້າໃໝ່ (ບໍ່ມີບາໂຄ້ດ)</button>
       <label>ວັນທີ</label>
       <input type="date" id="st-date">
       <label>ສິນຄ້າ</label>
@@ -1415,7 +1416,7 @@ function showNewProductForm(code){
   const box = el('scan-result');
   box.innerHTML = `
     <div>
-      <b>➕ ສິນຄ້າໃໝ່</b> <span style="font-size:12px;">(ບາໂຄ້ດ ${code})</span>
+      <b>➕ ສິນຄ້າໃໝ່</b> <span style="font-size:12px;">${code ? '(ບາໂຄ້ດ ' + code + ')' : ''}</span>
       <label>ຊື່ສິນຄ້າ (ແບບຊິ້ນ)</label>
       <input type="text" id="np-name" placeholder="ເຊັ່ນ ເປັບຊີ່ (ຂວດ)">
       <label>ລາຄາຂາຍຕໍ່ຊິ້ນ (ກີບ)</label>
@@ -1430,7 +1431,8 @@ function showNewProductForm(code){
       <button type="button" id="np-save" class="submit-btn" style="padding:9px;">ບັນທຶກສິນຄ້າໃໝ່</button>
       <button type="button" id="np-cancel" style="margin-top:8px; width:100%; background:none; border:none; color:var(--text-sub); font-size:12.5px; cursor:pointer;">ຍົກເລີກ</button>
     </div>`;
-  el('np-cancel').addEventListener('click', ()=> showLinkUI(code));
+  if(!code){ el('np-kind').previousElementSibling.style.display = 'none'; el('np-kind').style.display = 'none'; }
+  el('np-cancel').addEventListener('click', ()=> code ? showLinkUI(code) : closeScanner());
   el('np-save').addEventListener('click', async ()=>{
     const name = el('np-name').value.trim();
     const price = parseFloat(el('np-price').value) || 0;
@@ -1450,6 +1452,13 @@ function showNewProductForm(code){
     closeScanner();
   });
 }
+
+el('st-new').addEventListener('click', ()=>{
+  stockMode = true;
+  el('reader').innerHTML = '';
+  el('scanner-modal').style.display = 'flex';
+  showNewProductForm('');
+});
 
 loadProducts();
 </script>

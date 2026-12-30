@@ -1573,5 +1573,50 @@ attachBillHandlers = function(c){
 renderRecent();
 renderSummary();
 </script>
+<script>
+// แก้วันที่ "NaN": แปลงวันที่จากชีตทุกรูปแบบให้เป็น yyyy-mm-dd
+function normDate(v){
+  if(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const d = new Date(v);
+  if(isNaN(d)) return v;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const _sortTx = sortTransactions;
+sortTransactions = function(){
+  transactions.forEach(t => { t.date = normDate(t.date); });
+  _sortTx();
+};
+sortTransactions();
+renderRecent();
+renderSummary();
+</script>
+<script>
+// ป้องกันกดบันทึกซ้ำ: ปุ่มจางและกดไม่ได้ระหว่างที่กำลังบันทึก
+(function(){
+  const busy = (b, on, label) => {
+    if(on){
+      b.dataset.label = b.textContent;
+      b.disabled = true; b.style.opacity = '.45'; b.style.cursor = 'wait';
+      b.textContent = label;
+    } else {
+      b.disabled = false; b.style.opacity = ''; b.style.cursor = '';
+      if(b.dataset.label) b.textContent = b.dataset.label;
+    }
+  };
+  // ปุ่ม "บันทึกรายการทั้งหมด"
+  const _persistNew = persistNewTransactions;
+  persistNewTransactions = async function(list){
+    const b = el('btn-save');
+    busy(b, true, '⏳ ກຳລັງບັນທຶກ...');
+    try{ await _persistNew(list); } finally { busy(b, false); }
+  };
+  // ปุ่ม "บันทึกรับเข้า" ในหน้ารับเข้า
+  const stBtn = el('st-save'), stMsg = el('st-msg');
+  const saving = () => stMsg.textContent.includes('ກຳລັງ');
+  new MutationObserver(() => { if(stBtn.disabled && !saving()) busy(stBtn, false); })
+    .observe(stMsg, {childList: true, characterData: true, subtree: true});
+  stBtn.addEventListener('click', () => { if(saving() && !stBtn.disabled) busy(stBtn, true, '⏳ ກຳລັງບັນທຶກ...'); });
+})();
+</script>
 </body>
 </html>
